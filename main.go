@@ -130,13 +130,18 @@ func (c *ContentMap) UnmarshalJSON(data []byte) error {
 	}
 	var arr []map[string]any
 	if err := json.Unmarshal(data, &arr); err == nil {
-		for _, item := range arr {
-			if colID, ok := item["column_id"]; ok {
-				switch v := colID.(type) {
-				case float64:
-					(*c)[fmt.Sprintf("%d", int(v))] = item
-				}
+		for idx, item := range arr {
+			key := ""
+			switch v := item["column_id"].(type) {
+			case float64:
+				key = fmt.Sprintf("%d", int(v))
+			case string:
+				key = v
 			}
+			if key == "" {
+				key = fmt.Sprintf("%d", idx)
+			}
+			(*c)[key] = item
 		}
 		return nil
 	}
@@ -258,14 +263,24 @@ func (s *Scraper) FetchPage(url string) (string, error) {
 }
 
 func ExtractEmbeddedTables(html string) ([]EmbeddedTable, error) {
-	pattern := regexp.MustCompile(`window\.tablesomeTables\s*=\s*(\[[\s\S]*?\])\s*;`)
-	matches := pattern.FindStringSubmatch(html)
-	if len(matches) < 2 {
+	marker := "window.tablesomeTables"
+	idx := strings.Index(html, marker)
+	if idx == -1 {
 		return nil, fmt.Errorf("could not find tablesomeTables in page")
 	}
+	bracket := strings.Index(html[idx:], "[")
+	if bracket == -1 {
+		return nil, fmt.Errorf("could not find tablesomeTables in page")
+	}
+	bracket += idx
+
 	var tables []EmbeddedTable
-	if err := json.Unmarshal([]byte(matches[1]), &tables); err != nil {
-		return nil, err
+	dec := json.NewDecoder(strings.NewReader(html[bracket:]))
+	if err := dec.Decode(&tables); err != nil {
+		return nil, fmt.Errorf("decode tablesomeTables: %w", err)
+	}
+	if len(tables) == 0 {
+		return nil, fmt.Errorf("tablesomeTables decoded to zero tables")
 	}
 	return tables, nil
 }
